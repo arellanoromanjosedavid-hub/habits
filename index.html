@@ -484,11 +484,11 @@ async function signIn(b){
   b.disabled=true;
   try{await cloud.signIn()}catch(e){
     if(e?.code==='auth/popup-blocked')toast('Your browser blocked the sign-in window. Allow pop-ups for this site and try again.');
-    else if(!['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(e?.code))toast('Sign-in did not work. Check your connection and try again.');
+    else if(!['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(e?.code)){console.error(e);toast('Sign-in did not work ('+(e?.code||e?.message||'unknown error')+'). Please try again.')};
   }
   b.disabled=false;
 }
-function open(){
+function openHabits(){
   let gotH=0,gotL=0;
   const slow=setTimeout(()=>ready?toast('You are offline. Changes are kept on this device and sent later.'):bad('Your habits are taking a while to load. Check your connection; this page keeps trying.'),10000);
   const done=()=>{cache=null;if(gotH&&gotL){ready=1;draw()}if(gotH===2&&gotL===2)clearTimeout(slow)};
@@ -500,7 +500,7 @@ function open(){
 window.startHabits=c=>{
   cloud=c;let opened=0;
   c.onFailedSave(()=>toast('That change was not saved. Please try again.'));
-  c.onUser(u=>{me=u;if(u){if(!opened){opened=1;open()}}else if(opened)location.reload();else welcome()});
+  c.onUser(u=>{me=u;if(u){if(!opened){opened=1;openHabits()}}else if(opened)location.reload();else welcome()});
 };
 setTimeout(()=>{if(!cloud)bad('The page could not finish loading. Check your connection and reload.')},12000);
 }
