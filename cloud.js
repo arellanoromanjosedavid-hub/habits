@@ -2,7 +2,7 @@
 // the database rules decide who can read or write.
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,onSnapshot,setDoc,updateDoc,deleteDoc,writeBatch,waitForPendingWrites,terminate,clearIndexedDbPersistence} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,onSnapshot,getDoc,Bytes,setDoc,updateDoc,deleteDoc,writeBatch,waitForPendingWrites,terminate,clearIndexedDbPersistence} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 
 const app=initializeApp({
   apiKey:'AIzaSyAOKc4PGPv7fT3TrTgHNpH3ahnoAFwqWb0',
@@ -45,6 +45,10 @@ window.startHabits({
   update:(name,id,data)=>send(updateDoc(at(name,id),data)),
   merge:(name,id,data)=>send(setDoc(at(name,id),data,{merge:true})),
   remove:(name,id)=>send(deleteDoc(at(name,id))),
+  // audio is kept as documents of up to 900 KB each, read only when someone presses play
+  async putAudio(id,blob,step){const S=9e5,k=Math.ceil(blob.size/S);for(let i=0;i<k;i++){await setDoc(at('audio',id+'_'+i),{b:Bytes.fromUint8Array(new Uint8Array(await blob.slice(i*S,(i+1)*S).arrayBuffer()))});step((i+1)/k)}return k},
+  async getAudio(id,k,type){const l=await Promise.all([...Array(k)].map((_,i)=>getDoc(at('audio',id+'_'+i))));if(l.some(d=>!d.exists()))throw new Error('missing');return new Blob(l.map(d=>d.data().b.toUint8Array()),{type})},
+  dropAudio(id,k){for(let i=0;i<k;i++)send(deleteDoc(at('audio',id+'_'+i)))},
   // rows: [name,id,data]; waits for the server
   async load(rows){for(let i=0;i<rows.length;i+=400){const b=writeBatch(db);for(const [n,id,d] of rows.slice(i,i+400))b.set(at(n,id),d,{merge:true});await b.commit()}}
 });
