@@ -55,6 +55,8 @@ main{padding-bottom:64px}
 .c:hover{background:#e2d6bb}.c svg{width:24px;height:24px}
 .q{display:block;width:100%;padding:0 2px;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q b{display:block;font-weight:400;font-size:19px;line-height:1.1}.q.part{color:var(--dim)}.q.zero{color:var(--faint)}
 .q+i{top:6px!important;right:2px!important}
+.c em{position:absolute;left:6px;top:4px;font-style:normal;font-size:19px;line-height:1;color:var(--k)}
+.tag{font-size:clamp(28px,6.4vw,42px);line-height:1.08;margin-bottom:6px;text-wrap:balance}.sum .say{font-size:19px;line-height:1.3}
 .c.pause svg{width:17px;height:17px;color:var(--faint)}
 .c.wait svg{width:12px;height:12px;color:var(--faint)}
 .c.miss svg{width:13px;height:13px;color:var(--faint)}
@@ -210,7 +212,8 @@ const entry=(h,n)=>{const k=h+'_'+mon(n),d=String(dt(n).getUTCDate());return {..
    Each habit has a state for every day since tracking began:
    done, skip, pause, miss, auto (filled in by an earlier check: once every 3 days covers the next 2),
    or wait (new or just resumed, and its first check isn't due yet).
-   A day's percentage = done / (done + miss). The other states don't count. */
+   A day's percentage = done / due, where due is what had to be done that day. A check on a day the habit
+   wasn't due is extra: it adds to done but not to due, so a day can pass 100%. The other states don't count. */
 function calc(){
   if(cache)return cache;
   const ent={};
@@ -221,12 +224,16 @@ function calc(){
   cache={};
   for(const h of habits){
     const e=ent[h.id]||{},V={};let sum=0;for(const n in e){V[n]=got(h,e[n]);if(h.goal&&V[n]!==2)sum+=e[n].q||0}
-    const start=Math.min(h.created,first[h.id],h.created===born?all:Infinity), st={};
+    const start=Math.min(h.created,first[h.id],h.created===born?all:Infinity), st={},ext=new Set(),base=[];
     const gap=Math.max(1,Math.floor(h.d/h.n)),cov=new Set(),hits=Object.keys(V).filter(n=>V[n]===1).map(Number).sort((a,b)=>a-b);
     if(h.n<h.d)hits.forEach((n,i)=>{for(let k=1;k<gap;k++)cov.add(n+k);const z=hits[i+h.n-1];if(z-n<h.d)for(let k=0;k<h.d;k++)cov.add(n+k)});
     let since=start,score=0,run=0,best=0,total=0;const mul=Math.pow(.5,Math.sqrt(h.n/h.d)/13);
     for(let n=start;n<=today;n++){
-      const v=V[n];if(v===1)total++;
+      const v=V[n];if(v===1){total++;
+        const early=n-since<gap-1&&!hits.some(k=>k>=since&&k<n),near=base.at(-1),full=base.at(-h.n);
+        if(pausedOn(h,n))ext.add(n);
+        else if(h.n<h.d&&(n-near<gap||n-full<h.d))ext.add(n);
+        else{if(early)ext.add(n);base.push(n)}}
       if(v!==1&&pausedOn(h,n)){st[n]='pause';since=n+1;continue}
       const s=st[n]=v===1?'done':v===2?'skip':cov.has(n)?'auto':n-since<gap-1&&!hits.some(k=>k>=since&&k<n)?'wait':'miss';
       const open=n===today&&s==='miss';
@@ -234,11 +241,14 @@ function calc(){
       if(s==='done')run++;else if(s==='miss'&&!open)run=0;
       best=Math.max(best,run);
     }
-    cache[h.id]={e,st,start,score,run,best,total,sum};
+    cache[h.id]={e,st,ext,start,score,run,best,total,sum};
   }
   return cache;
 }
-function day(hs,n){const c=calc();let a=0,b=0,s=0;for(const h of hs){const x=c[h.id].st[n];if(x==='done'){a++;b++}else if(x==='miss')b++;else if(x==='skip')s++}return{done:a,due:b,skip:s,p:b?a/b:null}}
+function day(hs,n){const c=calc();let a=0,b=0,s=0,x2=0;for(const h of hs){const x=c[h.id].st[n];if(x==='done'){a++;c[h.id].ext.has(n)?x2++:b++}else if(x==='miss')b++;else if(x==='skip')s++}return{done:a,due:b,extra:x2,skip:s,p:frac(a,b)}}
+/* doing something when nothing was due counts as a full day */
+const frac=(done,due)=>due?done/due:done?1:null;
+const tally=(x,w)=>`${x.done-x.extra} of ${x.due} done${w}${x.extra?`, plus ${x.extra} extra`:''}`;
 function avg(hs,a,b){let s=0,k=0;for(let n=a;n<=b;n++){const p=day(hs,n).p;if(p!=null){s+=p;k++}}return k?s/k:null}
 const pausedOn=(h,n)=>h.pauses.some(p=>n>=p.a&&(!p.b||n<=p.b));
 const paused=h=>h.pauses.some(p=>!p.b);
@@ -258,12 +268,28 @@ const cls=r=>r>0?'up':r<0?'down':'dim';
 
 function sentence(hs,n,name){
   const t=day(hs,n),y=day(hs,n-1),now=n===today,w=now?'yesterday':'the day before',at=name?' in '+name:'',r=rel(t.p,y.p),on=now?'Today':'On '+fmt(n,{weekday:'long'});
+  if(!t.due&&t.extra)return `Nothing ${now?'is due today':'was due that day'}${at}, and you did ${t.extra} anyway.`;
   if(t.p==null)return `Nothing ${now?'is due today':'was due that day'}${at}.`;
   if(y.p==null)return t.done?`${on} you did ${pc(t.p)} of what was due${at}. Nothing was due ${w}.`:`Nothing done${now?' yet today':' that day'}${at}.`;
   if(!t.done)return y.done?`Nothing done${now?' yet today':' that day'}${at}. You reached ${pc(y.p)} ${w}.`:`Nothing done${at} ${now?'today or yesterday':'on either day'}.`;
   if(!y.done)return `${on} you did ${pc(t.p)}${at}, up from nothing ${w}.`;
   if(!r)return `${on} you matched ${w}${at}.`;
   return `${now&&r<0?'So far today':on} you did ${word(r)} than ${w}${at}.`;
+}
+/* ---- the line at the top: depends on how much is done and the time of day; it stays the same for a day unless one of those changes ---- */
+const slot=h=>h<5?'late':h<12?'morning':h<18?'day':h<21?'evening':'night';
+const TAG={
+ over:{any:['Hot damn!','You’re on fire!','Above and beyond.','Look at you go!']},
+ full:{any:['Everything done. Beautiful.','A perfect day.','That’s all of it. Well done.']},
+ most:{morning:['What a morning!','You’re flying already.'],day:['So close to all of it.','You’re on a roll.'],evening:['Strong day. Finish it off?','Nearly there.'],night:['A good day’s work. Sleep well.','You did plenty today. Rest up.']},
+ half:{morning:['Great start!','Morning well spent.'],day:['Good rhythm. Keep it up.','Right on track.'],evening:['Solid day so far.','Still time for one more.'],night:['A fair day. Rest well.','Good enough is good. Good night.']},
+ some:{morning:['Let’s get going!','Warming up nicely.'],day:['Plenty of day left.','Pick one and go.'],evening:['There’s still a little time.','One small thing before bed?'],night:['Day off. Rest well.','A slow day is fine. Sleep well.']},
+ none:{morning:['Good morning! Let’s get going.','A fresh page. What’s first?'],day:['Start with something small.','It’s not too late to begin.'],evening:['One small thing still counts.','A quiet day so far.'],night:['Day off. Rest well.','Tomorrow is a new page.']},
+ free:{any:['Nothing due. Enjoy it.','A free day. It’s all yours.']}};
+function tagline(x,hour,n){
+  const p=x.p==null?null:Math.round(x.p*100),w=slot(hour),k=p==null?'free':p>100||!x.due&&x.extra?'over':p===100?'full':p>=70?'most':p>=35?'half':p>0?'some':'none';
+  const l=TAG[k].any||(w==='late'?['Up late? The new day has just started.']:TAG[k][w]),t=l[n%l.length];
+  return p>100?p+'%. '+t:t;
 }
 function toMatch(hs){const t=day(hs,today),y=day(hs,today-1);if(!t.due||!y.due)return'';const k=Math.ceil(y.p*t.due-1e-9)-t.done;return k>0?`${k} more to match yesterday.`:''}
 
@@ -293,7 +319,7 @@ const ICON={done:`<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true
 const SAY={done:'done',auto:'filled in automatically',wait:'not due yet',skip:'skipped',miss:'not done',pause:'paused'};
 ICON.wait='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>';
 ICON.pause='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
-const ring=(p,s,w)=>{const r=(s-w)/2,c=2*Math.PI*r;return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" aria-hidden="true" style="transform:rotate(-90deg)"><g fill="none" stroke-width="${w}"><circle cx="${s/2}" cy="${s/2}" r="${r}" stroke="#d3c6a8"/><circle cx="${s/2}" cy="${s/2}" r="${r}" stroke="currentColor" stroke-dasharray="${c*(p||0)} ${c}"/></g></svg>`};
+const ring=(p,s,w)=>{p=Math.min(1,p||0);const r=(s-w)/2,c=2*Math.PI*r;return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" aria-hidden="true" style="transform:rotate(-90deg)"><g fill="none" stroke-width="${w}"><circle cx="${s/2}" cy="${s/2}" r="${r}" stroke="#d3c6a8"/><circle cx="${s/2}" cy="${s/2}" r="${r}" stroke="currentColor" stroke-dasharray="${c*(p||0)} ${c}"/></g></svg>`};
 const icb=(a,k,l,x='')=>`<button class="ic" id="b-${a}" data-a="${a}" aria-label="${l}" title="${l}" ${x}>${li(k)}</button>`;
 
 /* ---- views ---- */
@@ -319,15 +345,15 @@ function home(){
   const by={order:(a,b)=>a.order-b.order,name:(a,b)=>a.name.localeCompare(b.name),score:(a,b)=>c[b.id].score-c[a.id].score};
   list.sort(by[ui.sort]||by.order);
   const days=[...Array(N)].map((_,i)=>today-off-i);
-  const row=h=>`<div class="g row ${paused(h)?'rest':''}" style="${vc(h.color)}"><button class="name" id="n-${esc(h.id)}" data-a="open" data-h="${esc(h.id)}">${ring(c[h.id].score,17,4)}<span>${esc(h.name)}</span></button>${days.map(n=>{const s=c[h.id].st[n]||'miss',e=c[h.id].e[n];return `<button class="c ${s}" id="c-${esc(h.id)}-${n}" data-h="${esc(h.id)}" data-n="${n}" aria-label="${esc(h.name)}, ${long(n)}: ${h.goal&&s!=='skip'&&(s!=='pause'||e?.q)?amt(e?.q)+' '+esc(h.unit)+', ':''}${SAY[s]}${(e?.t?', has a note':'')+(clips(e).length?', has audio':'')}">${h.goal&&s!=='skip'&&(s!=='pause'||e?.q)?`<span class="q ${s==='done'?'':e?.q?'part':'zero'}"><b>${amt(e?.q)}</b>${esc(h.unit)}</span>`:ICON[s]}${e?.t||clips(e).length?'<i></i>':''}</button>`}).join('')}</div>`;
+  const row=h=>`<div class="g row ${paused(h)?'rest':''}" style="${vc(h.color)}"><button class="name" id="n-${esc(h.id)}" data-a="open" data-h="${esc(h.id)}">${ring(c[h.id].score,17,4)}<span>${esc(h.name)}</span></button>${days.map(n=>{const s=c[h.id].st[n]||'miss',e=c[h.id].e[n],x=c[h.id].ext.has(n);return `<button class="c ${s}" id="c-${esc(h.id)}-${n}" data-h="${esc(h.id)}" data-n="${n}" aria-label="${esc(h.name)}, ${long(n)}: ${h.goal&&s!=='skip'&&(s!=='pause'||e?.q)?amt(e?.q)+' '+esc(h.unit)+', ':''}${SAY[s]}${x?', extra':''}${(e?.t?', has a note':'')+(clips(e).length?', has audio':'')}">${h.goal&&s!=='skip'&&(s!=='pause'||e?.q)?`<span class="q ${s==='done'?'':e?.q?'part':'zero'}"><b>${amt(e?.q)}</b>${esc(h.unit)}</span>`:ICON[s]}${x?'<em aria-hidden="true">+</em>':''}${e?.t||clips(e).length?'<i></i>':''}</button>`}).join('')}</div>`;
   const rest=list.filter(paused);list=list.filter(h=>!paused(h));
   let body=ui.group?cats().map(k=>{const l=list.filter(h=>catOf(h)===k);return l.length?`<div class="gh" style="--c:${catCol(k)}"><span class="dot"></span>${esc(k)}</div>`+l.map(row).join(''):''}).join(''):list.map(row).join('');
   if(!list.length&&!rest.length)body=`<div class="empty"><h2>Everything due today is done.</h2><button class="btn" data-a="unhide">Show all habits</button></div>`;
   if(rest.length)body+='<div class="gh">Paused</div>'+rest.map(row).join('');
   const chips=cats().map(k=>{const q=inCat(k),a=day(q,today),b=day(q,today-1),r=rel(a.p,b.p);const w=a.p==null?'nothing due':!a.done?'not started':r==null?pc(a.p):word(r);return `<button data-a="cat" data-k="${esc(k)}" style="--c:${catCol(k)}"><span class="dot"></span>${esc(k)} <span class="${a.done?cls(r):'dim'}">${w}</span></button>`}).join('');
-  $('#main').innerHTML=`<div id="sum"><div class="in sum"><div class="big" style="color:var(--main)">${ring(t.p,76,8)}<b style="color:var(--ink)">${pc(t.p)}</b></div><div><h2>${esc(sentence(hs,today))}</h2><p class="dim sm">${t.done} of ${t.due} done today${y.p==null?'':`, ${y.done} of ${y.due} yesterday`}. ${toMatch(hs)}</p></div><div class="cats" aria-label="Today compared with yesterday, by category">${chips}</div></div></div>
+  $('#main').innerHTML=`<div id="sum"><div class="in sum"><div class="big" style="color:var(--main)">${ring(t.p,76,8)}<b style="color:var(--ink)">${pc(t.p)}</b></div><div><h2 class="tag">${esc(tagline(t,new Date().getHours(),today))}</h2><p class="say">${esc(sentence(hs,today))}</p><p class="dim sm">${tally(t,' today')}${y.p==null?'':`. Yesterday: ${tally(y,'')}`}. ${toMatch(hs)}</p></div><div class="cats" aria-label="Today compared with yesterday, by category">${chips}</div></div></div>
   <div class="in" style="padding-inline:${innerWidth<700?4:16}px">${fresh().map(p=>`<div class="news"><span>Your report for ${p.l} is ready.</span><button class="btn" data-a="see" data-v="${p.k}">Open it</button></div>`).join('')}<div class="g days" style="--n:${N}"><div class="nav">${icb('later','back','Later days',off?'':'style="visibility:hidden"')}${icb('older','fwd','Earlier days')}</div>${days.map(n=>`<div class="${n===today?'t':''}"><b>${fmt(n,{weekday:'short'}).toUpperCase()}</b>${dt(n).getUTCDate()}</div>`).join('')}</div>
-  <div style="--n:${N}">${body}</div><p class="hint">Tap a day to check it, and tap again to skip it. Hold (or right-click) to write a note. Tap a number to change it. A hollow check was filled in for you because an earlier one covers that day.</p><p style="text-align:center;padding-top:8px"><button class="btn" data-a="manage">Pause, delete or sort habits</button></p></div><div class="in" style="padding-inline:${innerWidth<700?8:20}px">${moodBox()}</div>`;
+  <div style="--n:${N}">${body}</div><p class="hint">Tap a day to check it, and tap again to skip it. Hold (or right-click) to write a note. Tap a number to change it. A hollow check was filled in for you because an earlier one covers that day. A small + marks something extra, done when it wasn’t due.</p><p style="text-align:center;padding-top:8px"><button class="btn" data-a="manage">Pause, delete or sort habits</button></p></div><div class="in" style="padding-inline:${innerWidth<700?8:20}px">${moodBox()}</div>`;
 }
 function buckets(hs,a,b,r){
   const o=[];if(r<=31){for(let n=a;n<=b;n++)o.push([n,n,short(n)])}
@@ -336,7 +362,8 @@ function buckets(hs,a,b,r){
   return o.map(([s,e,l])=>({s,e,l,p:avg(hs,s,e)}));
 }
 const nice=m=>{if(!(m>0))return 1;const k=10**Math.floor(Math.log10(m));return [1,2,4,6,8,10].find(x=>x*k>=m)*k};
-function chart(bs,av,c,every,max=1,say=pc){
+function chart(bs,av,c,every,max,say=pc){
+  max??=Math.max(1,Math.ceil(Math.max(0,...bs.map(b=>b.p||0))*5-1e-9)/5);
   return `<div class="ch" style="--c:${c}" role="img" aria-label="Column chart. Point at a column to read its value.">${[0,50,100].map(v=>`<div class="gl" style="bottom:${v}%"><span>${say(v/100*max)}</span></div>`).join('')}<div class="cols">${bs.map((b,i)=>`<div class="${b.p==null?'no':''}" data-tip="${esc(say(b.p))}|${esc(b.tip||(b.s===b.e?long(b.s):short(b.s)+' to '+short(b.e)))}"><i style="height:${(b.p||0)/max*100}%"></i>${(bs.length-1-i)%every?'':`<span>${b.l}</span>`}</div>`).join('')}</div>${av==null?'':`<div class="av" style="bottom:${av/max*100}%"></div>`}</div>`;
 }
 function stats(){
@@ -350,19 +377,19 @@ function stats(){
   const bs=buckets(hs,from,n,ui.range),every=Math.max(1,Math.ceil(bs.length/(innerWidth<700?5:10)));
   const wk=[1,2,3,4,5,6,0].map(d=>{let s=0,q=0;for(let i=from;i<=n;i++)if(dt(i).getUTCDay()===d){const p=day(hs,i).p;if(p!=null){s+=p;q++}}const nm=fmt(dn(2023,0,1+d),{weekday:'long'});return{l:nm.slice(0,3),tip:nm+' average',p:q?s/q:null,nm}});
   const top=wk.filter(x=>x.p!=null).sort((a,b)=>b.p-a.p);
-  const rates=hs.filter(h=>!paused(h)).map(h=>{let a=0,b=0;for(let i=from;i<=n;i++){const s=c[h.id].st[i];if(s==='done'){a++;b++}else if(s==='miss')b++}return{h,a,b,p:b?a/b:null}}).sort((a,b)=>(b.p??-1)-(a.p??-1));
+  const rates=hs.filter(h=>!paused(h)).map(h=>{let a=0,b=0;for(let i=from;i<=n;i++){const s=c[h.id].st[i];if(s==='done'){a++;if(!c[h.id].ext.has(i))b++}else if(s==='miss')b++}return{h,a,b,p:frac(a,b)}}).sort((a,b)=>(b.p??-1)-(a.p??-1));
   const nums=hs.filter(h=>h.goal).sort((a,b)=>a.order-b.order).map(h=>{const a=qty(h,from,n),b=qty(h,from-ui.range,from-1),q=c[h.id].e[n]?.q||0;return{h,a,r:b.days<ui.range/2?null:rel(a.avg,b.avg),q,t:q?rel(q,a.avg):null}});
   const rl=ui.range===365?'year':ui.range+' days';
   const opts=[['','Everything'],...cs.map(x=>[x,x])].map(([v,l])=>`<option value="${esc(v)}" ${v===k?'selected':''}>${esc(l)}</option>`).join('');
   $('#main').innerHTML=`<div class="in">${tabs('stats')}<div class="bar" style="padding-top:0"><div class="seg" role="group" aria-label="Date range">${[[7,'7 days'],[30,'30 days'],[90,'90 days'],[365,'Year']].map(([v,l])=>`<button id="r-${v}" data-a="range" data-v="${v}" aria-pressed="${ui.range===v}">${l}</button>`).join('')}</div><select class="sel" id="scope" aria-label="Category">${opts}</select>
   <div class="step">${icb('dprev','back','Previous day')}<span>${n===today?'Today':short(n)}</span>${icb('dnext','fwd','Next day',dayOff?'':'style="visibility:hidden"')}</div></div>
-  <div class="hero" style="--c:${C}"><div class="n">${pc(t.p)}</div><div><h2>${esc(sentence(hs,n,k))}</h2><p class="dim" style="margin-top:8px">${t.done} of ${t.due} done${y.p==null?'':`, against ${y.done} of ${y.due} the day before`}${t.skip?`. ${t.skip} skipped`:''}. ${n===today?toMatch(hs):''}</p></div></div></div>
+  <div class="hero" style="--c:${C}"><div class="n">${pc(t.p)}</div><div><h2>${esc(sentence(hs,n,k))}</h2><p class="dim" style="margin-top:8px">${tally(t,'')}${y.p==null?'':`. The day before: ${tally(y,'')}`}${t.skip?`. ${t.skip} skipped`:''}. ${n===today?toMatch(hs):''}</p></div></div></div>
   <div class="tiles"><div class="in">${tile('Your average day, last '+rl,av,rel(av,prev),'the '+rl+' before')}${tile('This week so far',w1,rel(w1,w0),'the same days last week')}${tile('This month so far',m1,rel(m1,m0),'the same days last month')}${tile(n===today?'Today against your average':'That day against your average',t.p,rel(t.p,av),'your average day')}</div></div>
   <div class="in">${k?'':`<section><h2>Categories</h2><p class="dim">Bars show your average day over the last ${rl}. Choose one to see only that category.</p>${cs.map(x=>{const q=inCat(x),a=avg(q,from,n);return `<button class="ct" data-a="cat" data-k="${esc(x)}" style="--c:${catCol(x)}"><span class="nm"><span class="dot"></span>${esc(x)}</span><span>${pc(a)}</span><span class="se">${esc(sentence(q,n))}</span><span class="tr"><i style="width:${(a||0)*100}%"></i></span></button>`}).join('')}</section>`}
   ${nums.length?`<section><h2>Averages for what you count</h2><p class="dim">Per day over the last ${rl}, leaving out skipped and paused days. A full bar means your average meets the goal.</p>${nums.map(({h,a,r,q,t})=>`<button class="ct" data-a="open" data-h="${esc(h.id)}" style="${vc(h.color)}"><span class="nm"><span class="dot"></span>${esc(h.name)}</span><span>${a.avg==null?'No numbers yet':one(a.avg)+' '+esc(h.unit)+' a day'}</span><span class="se">Goal ${amt(h.goal)} ${esc(h.unit)}${a.sum?`, total ${amt(a.sum)}, best day ${amt(a.best)}`:''}.${q&&t!=null?` ${n===today?'Today':'That day'} ${amt(q)}, ${t?word(t)+' than':'the same as'} your average.`:''}${r==null?'':` ${r?word(r)+' than':'The same as'} the ${rl} before.`}${paused(h)?' Paused.':''}</span><span class="tr"><i style="width:${Math.min(1,(a.avg||0)/h.goal)*100}%"></i></span></button>`).join('')}</section>`:''}
   <section><h2>Percent completed, by ${ui.range<=31?'day':ui.range<=90?'week':'month'}</h2><p class="dim">The dashed line is your average day, ${pc(av)}.</p>${chart(bs,av,C,every)}<details id="tb"><summary>Show these numbers as a table</summary><table><thead><tr><th>Period</th><th>Completed</th><th>Change</th></tr></thead><tbody>${bs.map((b,i)=>{const r=i?rel(b.p,bs[i-1].p):null;return `<tr><td>${b.s===b.e?short(b.s):short(b.s)+' to '+short(b.e)}</td><td>${pc(b.p)}</td><td>${r==null?'–':(r>0?'+':'')+r+'%'}</td></tr>`}).reverse().join('')}</tbody></table></details></section>
   <div class="pair"><section><h2>${top.length>1&&top[0].p>top.at(-1).p?`${top[0].nm} is your strongest day`:'Days of the week'}</h2>${chart(wk,null,C,1)}</section>
-  <section><h2>Habits, most to least consistent</h2>${rates.map(r=>`<button class="ct" data-a="open" data-h="${esc(r.h.id)}" style="${vc(r.h.color)}"><span class="nm">${esc(r.h.name)}</span><span>${r.b?pc(r.p):'Not due'}</span><span class="tr"><i style="width:${(r.p||0)*100}%"></i></span></button>`).join('')}</section></div></div>`;
+  <section><h2>Habits, most to least consistent</h2>${rates.map(r=>`<button class="ct" data-a="open" data-h="${esc(r.h.id)}" style="${vc(r.h.color)}"><span class="nm">${esc(r.h.name)}</span><span>${r.p==null?'Not due':pc(r.p)}</span><span class="tr"><i style="width:${(r.p||0)*100}%"></i></span></button>`).join('')}</section></div></div>`;
 }
 const freq=h=>h.n>=h.d?h.goal>1&&h.unit==='times'?(h.goal===2?'Twice':amt(h.goal)+' times')+' a day':'Every day':h.n===1&&![7,30].includes(h.d)?'Once every '+h.d+' days':`${h.n===1?'Once':h.n===2?'Twice':h.n+' times'} ${h.d===7?'a week':h.d===30?'a month':'every '+h.d+' days'}`;
 function avgs(h){
@@ -475,7 +502,7 @@ function period(kind,off){
   else{a=dn(Y-off,0,1);b=dn(Y-off+1,0,1)-1;l=String(Y-off)}
   return{a,b,l};
 }
-function hrate(h,a,b){const s=calc()[h.id].st;let d=0,q=0;for(let n=a;n<=b;n++){if(s[n]==='done'){d++;q++}else if(s[n]==='miss')q++}return{d,q,p:q?d/q:null}}
+function hrate(h,a,b){const {st:s,ext}=calc()[h.id];let d=0,q=0;for(let n=a;n<=b;n++){if(s[n]==='done'){d++;if(!ext.has(n))q++}else if(s[n]==='miss')q++}return{d,q,p:frac(d,q)}}
 function reports(){
   const kind=ui.rep in KINDS?ui.rep:'week',P=period(kind,repOff),O=period(kind,repOff+1),now=P.b>=today,b=Math.min(P.b,today),ob=now?Math.min(O.b,O.a+b-P.a):O.b,c=calc(),w={week:'week',month:'month',two:'two months',year:'year'}[kind],vs=now?`the same days of the ${w} before`:`the ${w} before`;
   const used=[...usedDays(P.a,b)],hs=habits,av=avg(hs,P.a,b),pv=usedDays(O.a,ob).size?avg(hs,O.a,ob):null,r=rel(av,pv);
@@ -631,7 +658,7 @@ function filterDlg(){show(`<h2>Filter and sort</h2><div class="menu"><label><inp
 function menuDlg(){show(`<h2>More</h2><div class="menu"><button data-a="tab" data-v="insights">Insights: what goes together</button><button data-a="tab" data-v="reports">Reports: week, month, 2 months, year</button><button data-a="circle">Circle of realms</button><button data-a="manage">Manage habits: pause, delete, sort</button><button data-a="cats">Rename categories</button><button data-a="csv">Download everything as a spreadsheet file</button><button data-a="backup">Save a backup file</button><button data-a="restore">Load a backup file</button><button data-a="how">How the percentages work</button><button data-a="leave">Sign out${me?.email?` (${esc(me.email)})`:''}</button></div><div class="acts"><button class="btn" data-a="shut">Close</button></div>`)}
 function catsDlg(){const cs=cats().filter(c=>c!==NOCAT);show(`<form id="cf"><h2>Rename categories</h2><p class="dim">Give two the same name to join them. To add one, type a new category when you edit a habit.</p>${cs.map((c,i)=>`<label class="f">${esc(c)}<input id="k-${i}" maxlength="40" value="${esc(c)}"></label>`).join('')||'<p style="margin-top:14px">You have no categories yet.</p>'}<div class="acts"><button type="button" class="btn" data-a="shut">Cancel</button><button class="btn pri">Save</button></div></form>`);
   $('#cf').onsubmit=async e=>{e.preventDefault();const to=cs.map((c,i)=>$('#k-'+i).value.trim());for(const h of [...habits]){const i=cs.indexOf(h.cat);if(i>=0&&to[i]!==h.cat&&!await saveHabit(h.id,{cat:to[i]}))return}const j=cs.indexOf(ui.scope);if(j>=0){ui.scope=to[j];keep()}shut();draw()}}
-function howDlg(){show(`<h2>How the percentages work</h2><p>Your percentage for a day is what you did out of what was due. If 10 habits were due and you did 7, that is 70%.</p><p style="margin-top:12px">Skipped and paused days don’t count for or against you, and don’t break a streak. When a habit isn’t due every day, one check fills in the days until it is due again with hollow checks: once every 3 days fills the next 2. Hollow checks don’t count for or against you. A small circle means a new habit’s first check isn’t due yet. A habit you count in numbers is done once you reach its goal for the day.</p><p style="margin-top:12px">“22% more than yesterday” compares the two days’ percentages: going from 50% to 61% is 22% more.</p><p style="margin-top:12px">The ring beside each habit is its strength. It grows as you keep the habit up and fades slowly when you miss.</p><div class="acts"><button class="btn pri" data-a="shut">Got it</button></div>`)}
+function howDlg(){show(`<h2>How the percentages work</h2><p>Your percentage for a day is what you did out of what was due. If 10 habits were due and you did 7, that is 70%.</p><p style="margin-top:12px">Skipped and paused days don’t count for or against you, and don’t break a streak. When a habit isn’t due every day, one check fills in the days until it is due again with hollow checks: once every 3 days fills the next 2. Hollow checks don’t count for or against you. A small circle means a new habit’s first check isn’t due yet.</p><p style="margin-top:12px">If you do a habit on a day it wasn’t due, it counts as extra. Extras go on top, so a day can pass 100%: 10 of 10 due plus 1 extra is 110%. A habit you count in numbers is done once you reach its goal for the day.</p><p style="margin-top:12px">“22% more than yesterday” compares the two days’ percentages: going from 50% to 61% is 22% more.</p><p style="margin-top:12px">The ring beside each habit is its strength. It grows as you keep the habit up and fades slowly when you miss.</p><div class="acts"><button class="btn pri" data-a="shut">Got it</button></div>`)}
 function save(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
 /* a backup holds every habit and every day, and can be loaded back in */
 function backup(){save('habits-backup-'+iso(today)+'.json',JSON.stringify({habits:Object.fromEntries(habits.map(({id,...h})=>[id,h])),logs,moods,settings}),'application/json');toast('Backup saved. It has everything except audio.')}
@@ -687,7 +714,8 @@ document.addEventListener('change',e=>{const {s:one,g:grp}=e.target.dataset;
   if(e.target.id==='scope'){ui.scope=e.target.value;keep();draw()}});
 addEventListener('hashchange',()=>{sel.clear();find='';if(route()[0]!=='reports')repOff=0;draw();scrollTo(0,0)});
 let iw=innerWidth;addEventListener('resize',()=>{if(iw!==innerWidth){iw=innerWidth;draw()}});
-const tick=()=>{if(nowDay()!==today){today=nowDay();cache=null;draw()}};
+let part=slot(new Date().getHours());
+const tick=()=>{const p=slot(new Date().getHours());if(nowDay()!==today||p!==part){part=p;if(nowDay()!==today){today=nowDay();cache=null}draw()}};
 setInterval(tick,30000);document.addEventListener('visibilitychange',tick);
 
 /* ---- start ---- */
