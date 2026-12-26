@@ -5,6 +5,8 @@
 <title>Habits</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#eadfc6">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23eadfc6'/%3E%3Cpath fill='%237a4a12' d='M4 13 6.4 10.6 9.8 14 17.6 6.2 20 8.6 9.8 18.8Z'/%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baskervville:wght@400;600&display=swap">
@@ -151,6 +153,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 body:has(#mbar .in) #toast{bottom:132px}
 #toast button{text-decoration:underline;font-weight:600}
 
+#net{background:var(--ink);color:#fdf8ec;padding:8px 16px;text-align:center;font-size:15px}
 /* feelings, insights, reports, realms, audio */
 a.btn{display:grid;place-items:center;color:inherit;text-decoration:none;min-height:44px}
 .feels{display:grid;gap:14px 40px;margin:14px 0}@media(min-width:860px){.feels{grid-template-columns:1fr 1fr}}
@@ -167,6 +170,7 @@ a.btn{display:grid;place-items:center;color:inherit;text-decoration:none;min-hei
 </head>
 <body>
 <header><div class="in" id="head"></div></header>
+<div id="net" role="status" hidden>You are offline. Everything you do is saved on this device and uploads when you are back online.</div>
 <main id="main"><div class="empty"><p class="dim">Opening your habits…</p></div></main>
 <dialog id="dlg"></dialog>
 <div id="tip" hidden></div>
@@ -197,7 +201,7 @@ const pc=x=>x==null?'–':Math.round(x*100)+'%';
 /* ---- state ---- */
 let today=nowDay(), habits=[], logs={}, pend={}, ready=0, problem='', cloud=null, me=null, off=0, cache=null;
 let sel=new Set(),find='';
-let moods={},settings={},moodOff=0,repOff=0,realm='';
+let moods={},closed={},settings={},moodOff=0,repOff=0,realm='';
 let calM=null, dayOff=0, dlgState=null;
 let ui={range:30,scope:'',group:false,hide:false,sort:'order'};
 try{ui={...ui,...JSON.parse(localStorage.getItem('habits-ui')||'{}')}}catch{}
@@ -274,7 +278,7 @@ function sentence(hs,n,name){
   if(!t.done)return y.done?`Nothing done${now?' yet today':' that day'}${at}. You reached ${pc(y.p)} ${w}.`:`Nothing done${at} ${now?'today or yesterday':'on either day'}.`;
   if(!y.done)return `${on} you did ${pc(t.p)}${at}, up from nothing ${w}.`;
   if(!r)return `${on} you matched ${w}${at}.`;
-  return `${now&&r<0?'So far today':on} you did ${word(r)} than ${w}${at}.`;
+  return `${now&&r<0&&!closedOn(today)?'So far today':on} you did ${word(r)} than ${w}${at}.`;
 }
 /* ---- the line at the top: depends on how much is done and the time of day; it stays the same for a day unless one of those changes ---- */
 const slot=h=>h<5?'late':h<12?'morning':h<18?'day':h<21?'evening':'night';
@@ -291,6 +295,25 @@ function tagline(x,hour,n){
   const l=TAG[k].any||(w==='late'?['Up late? The new day has just started.']:TAG[k][w]),t=l[n%l.length];
   return p>100?p+'%. '+t:t;
 }
+/* closing the day: only changes what the page says; everything can still be edited, and the day reopened */
+const closedOn=n=>closed[mon(n)]?.[dt(n).getUTCDate()]||0;
+const DONE={
+ over:['Good job! Way above and beyond.','Good job! You were on fire today.'],
+ full:['Good job! A perfect day.','Good job! You did it all.'],
+ most:['Good job!','Good job! A strong day.'],
+ up:['Good job! Better than yesterday.','Good job! You moved forward today.'],
+ half:['A good, steady day. Rest well.','Well done. Tomorrow, stronger.'],
+ some:['Relaxing day! Rest well.','Relaxing day! Tomorrow, stronger.'],
+ none:['Tomorrow, stronger.','A day of rest. Tomorrow, stronger.'],
+ free:['Relaxing day!','Relaxing day! Nothing was due.']};
+function closeLine(n){
+  const x=day(habits,n),y=day(habits,n-1),p=x.p==null?null:Math.round(x.p*100);
+  const k=p==null?'free':p>100||!x.due&&x.extra?'over':p===100?'full':p>=70?'most':p>=35?(y.p!=null&&x.p>y.p?'up':'half'):p>0?'some':'none',t=DONE[k][n%2];
+  return p>100?p+'%. '+t:t;
+}
+function setClosed(n,v){const k=mon(n),d=dt(n).getUTCDate();closed={...closed,[k]:{...closed[k],[d]:v}};draw();cloud.merge('closed',k,{d:{[d]:v}})}
+const closeBox=()=>{const t=closedOn(today),late=new Date().getHours()<5&&!closedOn(today-1)&&day(habits,today-1).done;
+  return `<section id="close"><h2>${t?'This day is closed':'Finished for today?'}</h2><p class="dim">${t?'You can still change anything, or open the day again.':'Close the day when you are done. You can still change things afterwards.'}</p><p class="seg" style="margin-top:10px">${late?`<button class="btn pri" data-a="close" data-n="${today-1}">Close yesterday</button>`:''}${t?`<button class="btn" data-a="reopen">Open the day again</button>`:`<button class="btn ${late?'':'pri'}" data-a="close" data-n="${today}">Close the day</button>`}</p></section>`};
 function toMatch(hs){const t=day(hs,today),y=day(hs,today-1);if(!t.due||!y.due)return'';const k=Math.ceil(y.p*t.due-1e-9)-t.done;return k>0?`${k} more to match yesterday.`:''}
 
 /* ---- saving: merged day by day, so two devices don't overwrite each other ---- */
@@ -351,9 +374,9 @@ function home(){
   if(!list.length&&!rest.length)body=`<div class="empty"><h2>Everything due today is done.</h2><button class="btn" data-a="unhide">Show all habits</button></div>`;
   if(rest.length)body+='<div class="gh">Paused</div>'+rest.map(row).join('');
   const chips=cats().map(k=>{const q=inCat(k),a=day(q,today),b=day(q,today-1),r=rel(a.p,b.p);const w=a.p==null?'nothing due':!a.done?'not started':r==null?pc(a.p):word(r);return `<button data-a="cat" data-k="${esc(k)}" style="--c:${catCol(k)}"><span class="dot"></span>${esc(k)} <span class="${a.done?cls(r):'dim'}">${w}</span></button>`}).join('');
-  $('#main').innerHTML=`<div id="sum"><div class="in sum"><div class="big" style="color:var(--main)">${ring(t.p,76,8)}<b style="color:var(--ink)">${pc(t.p)}</b></div><div><h2 class="tag">${esc(tagline(t,new Date().getHours(),today))}</h2><p class="say">${esc(sentence(hs,today))}</p><p class="dim sm">${tally(t,' today')}${y.p==null?'':`. Yesterday: ${tally(y,'')}`}. ${toMatch(hs)}</p></div><div class="cats" aria-label="Today compared with yesterday, by category">${chips}</div></div></div>
+  $('#main').innerHTML=`<div id="sum"><div class="in sum"><div class="big" style="color:var(--main)">${ring(t.p,76,8)}<b style="color:var(--ink)">${pc(t.p)}</b></div><div><h2 class="tag">${esc(closedOn(today)?closeLine(today):tagline(t,new Date().getHours(),today))}</h2><p class="say">${esc(sentence(hs,today))}</p><p class="dim sm">${tally(t,' today')}${y.p==null?'':`. Yesterday: ${tally(y,'')}`}. ${closedOn(today)?'':toMatch(hs)}</p>${closedOn(today)?`<p class="dim sm">Day closed at ${new Date(closedOn(today)).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}.</p>`:new Date().getHours()>=18?`<button class="btn pri" style="margin-top:8px" data-a="close" data-n="${today}">Close the day</button>`:''}</div><div class="cats" aria-label="Today compared with yesterday, by category">${chips}</div></div></div>
   <div class="in" style="padding-inline:${innerWidth<700?4:16}px">${fresh().map(p=>`<div class="news"><span>Your report for ${p.l} is ready.</span><button class="btn" data-a="see" data-v="${p.k}">Open it</button></div>`).join('')}<div class="g days" style="--n:${N}"><div class="nav">${icb('later','back','Later days',off?'':'style="visibility:hidden"')}${icb('older','fwd','Earlier days')}</div>${days.map(n=>`<div class="${n===today?'t':''}"><b>${fmt(n,{weekday:'short'}).toUpperCase()}</b>${dt(n).getUTCDate()}</div>`).join('')}</div>
-  <div style="--n:${N}">${body}</div><p class="hint">Tap a day to check it, and tap again to skip it. Hold (or right-click) to write a note. Tap a number to change it. A hollow check was filled in for you because an earlier one covers that day. A small + marks something extra, done when it wasn’t due.</p><p style="text-align:center;padding-top:8px"><button class="btn" data-a="manage">Pause, delete or sort habits</button></p></div><div class="in" style="padding-inline:${innerWidth<700?8:20}px">${moodBox()}</div>`;
+  <div style="--n:${N}">${body}</div><p class="hint">Tap a day to check it, and tap again to skip it. Hold (or right-click) to write a note. Tap a number to change it. A hollow check was filled in for you because an earlier one covers that day. A small + marks something extra, done when it wasn’t due.</p><p style="text-align:center;padding-top:8px"><button class="btn" data-a="manage">Pause, delete or sort habits</button></p></div><div class="in" style="padding-inline:${innerWidth<700?8:20}px">${moodBox()}${closeBox()}</div>`;
 }
 function buckets(hs,a,b,r){
   const o=[];if(r<=31){for(let n=a;n<=b;n++)o.push([n,n,short(n)])}
@@ -560,11 +583,10 @@ let rec=null;const MAXA=20e6,urls={};
 const clips=e=>Object.entries(e?.a||{}).filter(([,m])=>m&&m.n);
 async function addAudio(id,n,blob,name){
   if(!blob.size)return;if(blob.size>MAXA)return toast('That audio is over 20 MB. Please choose a shorter one.');
-  if(!navigator.onLine)return toast('Connect to the internet to add audio.');
   const aid='a'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),say=t=>{const s=$('#aus');if(s)s.textContent=t};
   try{say('Uploading…');const k=await cloud.putAudio(aid,blob,p=>say('Uploading, '+Math.round(p*100)+'%'));urls[aid]=URL.createObjectURL(blob);
     if(!habits.some(h=>h.id===id)){cloud.dropAudio(aid,k);return}
-    put(id,n,{a:{...entry(id,n).a,[aid]:{name:String(name).slice(0,80),type:blob.type||'audio/mpeg',size:blob.size,n:k}}});say('');audioList(id,n);if(!D.open)toast('Audio added.')}
+    put(id,n,{a:{...entry(id,n).a,[aid]:{name:String(name).slice(0,80),type:blob.type||'audio/mpeg',size:blob.size,n:k}}});say('');audioList(id,n);if(!navigator.onLine)toast('Audio saved on this device. It uploads when you are back online.');else if(!D.open)toast('Audio added.')}
   catch(e){console.error(e);say('');toast('The audio was not uploaded. Please try again.')}
 }
 function audioList(id,n){
@@ -661,7 +683,7 @@ function catsDlg(){const cs=cats().filter(c=>c!==NOCAT);show(`<form id="cf"><h2>
 function howDlg(){show(`<h2>How the percentages work</h2><p>Your percentage for a day is what you did out of what was due. If 10 habits were due and you did 7, that is 70%.</p><p style="margin-top:12px">Skipped and paused days don’t count for or against you, and don’t break a streak. When a habit isn’t due every day, one check fills in the days until it is due again with hollow checks: once every 3 days fills the next 2. Hollow checks don’t count for or against you. A small circle means a new habit’s first check isn’t due yet.</p><p style="margin-top:12px">If you do a habit on a day it wasn’t due, it counts as extra. Extras go on top, so a day can pass 100%: 10 of 10 due plus 1 extra is 110%. A habit you count in numbers is done once you reach its goal for the day.</p><p style="margin-top:12px">“22% more than yesterday” compares the two days’ percentages: going from 50% to 61% is 22% more.</p><p style="margin-top:12px">The ring beside each habit is its strength. It grows as you keep the habit up and fades slowly when you miss.</p><div class="acts"><button class="btn pri" data-a="shut">Got it</button></div>`)}
 function save(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
 /* a backup holds every habit and every day, and can be loaded back in */
-function backup(){save('habits-backup-'+iso(today)+'.json',JSON.stringify({habits:Object.fromEntries(habits.map(({id,...h})=>[id,h])),logs,moods,settings}),'application/json');toast('Backup saved. It has everything except audio.')}
+function backup(){save('habits-backup-'+iso(today)+'.json',JSON.stringify({habits:Object.fromEntries(habits.map(({id,...h})=>[id,h])),logs,moods,closed,settings}),'application/json');toast('Backup saved. It has everything except audio.')}
 function restore(){
   const I=document.createElement('input');I.type='file';I.accept='.json,application/json';
   I.onchange=async()=>{
@@ -670,7 +692,7 @@ function restore(){
     if(!obj(b?.habits)||!obj(b.logs)||!Object.entries(b.habits).every(([i,h])=>okId(i)&&obj(h)&&typeof h.name==='string')||!Object.entries(b.logs).every(([i,d])=>okId(i)&&/_\d{4}-\d\d$/.test(i)&&obj(d))){toast('That is not a habits backup file.');return}
     const n=Object.keys(b.habits).length,days=Object.values(b.logs).reduce((a,d)=>a+Object.keys(d).length,0);
     show(`<h2>Load ${n} habits?</h2><p>The file has ${n} habits and ${days} recorded days. They are added to what you have now. If the same habit or day is in both, the file’s version is kept.</p><div class="acts"><button class="btn" data-a="shut">Cancel</button><button class="btn pri" id="ld">Load</button></div>`);
-    $('#ld').onclick=async()=>{$('#ld').disabled=true;$('#ld').textContent='Loading…';try{await cloud.load([...Object.entries(b.habits).map(([i,h])=>['habits',i,h]),...Object.entries(b.logs).map(([i,d])=>['logs',i,{d}]),...(obj(b.moods)?Object.entries(b.moods).filter(([i,d])=>/^\d{4}-\d\d$/.test(i)&&obj(d)).map(([i,d])=>['moods',i,{d}]):[]),...(obj(b.settings)&&Array.isArray(b.settings.emotions)?[['settings','main',{emotions:b.settings.emotions}]]:[])]);shut();toast(n+' habits loaded.')}catch{shut();toast('The file could not be loaded. Check your connection and try again.')}};
+    $('#ld').onclick=async()=>{$('#ld').disabled=true;$('#ld').textContent='Loading…';try{await cloud.load([...Object.entries(b.habits).map(([i,h])=>['habits',i,h]),...Object.entries(b.logs).map(([i,d])=>['logs',i,{d}]),...(obj(b.moods)?Object.entries(b.moods).filter(([i,d])=>/^\d{4}-\d\d$/.test(i)&&obj(d)).map(([i,d])=>['moods',i,{d}]):[]),...(obj(b.closed)?Object.entries(b.closed).filter(([i,d])=>/^\d{4}-\d\d$/.test(i)&&obj(d)).map(([i,d])=>['closed',i,{d}]):[]),...(obj(b.settings)&&Array.isArray(b.settings.emotions)?[['settings','main',{emotions:b.settings.emotions}]]:[])]);shut();toast(n+' habits loaded.')}catch{shut();toast('The file could not be loaded. Check your connection and try again.')}};
   };
   I.click();
 }
@@ -691,7 +713,7 @@ const ACT={new:()=>habitDlg(),filter:filterDlg,menu:menuDlg,stats:()=>{dayOff=0;
  range:b=>{ui.range=+b.dataset.v;keep();draw()},dprev:()=>{dayOff++;draw()},dnext:()=>{dayOff=Math.max(0,dayOff-1);draw()},
  mprev:()=>{const[y,m]=calM.split('-');calM=mon(dn(+y,m-2,1));draw()},mnext:()=>{const[y,m]=calM.split('-');calM=mon(dn(+y,+m,1));draw()},
  note:b=>noteDlg(b.dataset.h,+b.dataset.n),edit:()=>habitDlg(route()[1].id),del:()=>delDlg([dlgState.id]),rm:b=>delDlg([b.dataset.h]),pz:b=>{const h=habits.find(h=>h.id===b.dataset.h);if(D.open)shut();(paused(h)?resume:pause)([h])},manage:()=>{if(D.open)shut();go('manage')},edith:b=>habitDlg(b.dataset.h),mmove:moveDlg,mpause:()=>pause(habits.filter(h=>sel.has(h.id))),mres:()=>resume(habits.filter(h=>sel.has(h.id))),mdel:()=>delDlg([...sel]),mclr:()=>{sel.clear();draw()},cats:catsDlg,how:howDlg,csv:()=>{shut();csv()},backup:()=>{shut();backup()},restore:()=>{shut();restore()},leave:()=>{shut();leave()},tab:b=>{if(D.open)shut();dayOff=0;go(b.dataset.v)},circle:()=>{shut();window.open('#realms','_blank','noopener')},
- feel:b=>{const v=+b.dataset.v,n=+b.dataset.n;setMood(b.dataset.f,n,rate(b.dataset.f,n)===v?null:v)},feels:feelsDlg,mdprev:()=>{moodOff++;draw()},mdnext:()=>{moodOff=Math.max(0,moodOff-1);draw()},
+ feel:b=>{const v=+b.dataset.v,n=+b.dataset.n;setMood(b.dataset.f,n,rate(b.dataset.f,n)===v?null:v)},feels:feelsDlg,close:b=>{const n=+b.dataset.n;setClosed(n,Date.now());if(n===today)scrollTo({top:0,behavior:'smooth'});else toast('Yesterday is closed. '+closeLine(n))},reopen:()=>setClosed(today,0),mdprev:()=>{moodOff++;draw()},mdnext:()=>{moodOff=Math.max(0,moodOff-1);draw()},
  rep:b=>{ui.rep=b.dataset.v;repOff=0;keep();draw()},see:b=>{ui.rep=b.dataset.v;keep();go('reports');repOff=1},rprev:()=>{repOff++;draw()},rnext:()=>{repOff=Math.max(0,repOff-1);draw()},print:()=>window.print(),
  rr:b=>{ui.rr=+b.dataset.v;keep();draw()},rby:b=>{ui.rby=b.dataset.v;keep();draw()},realm:b=>{realm=realm===b.dataset.k?'':b.dataset.k;draw()},signin:signIn};
 let hold,held=0,px,py;
@@ -732,23 +754,28 @@ async function signIn(b){
 }
 function openHabits(){
   let gotH=0,gotL=0;
-  const slow=setTimeout(()=>ready?toast('You are offline. Changes are kept on this device and sent later.'):bad('Your habits are taking a while to load. Check your connection; this page keeps trying.'),10000);
-  const done=()=>{cache=null;if(gotH&&gotL){ready=1;draw()}if(gotH===2&&gotL===2)clearTimeout(slow)};
+  const slow=setTimeout(()=>ready?navigator.onLine&&toast('The connection is slow. Changes are kept on this device and sent later.'):bad('Your habits are taking a while to load. Check your connection; this page keeps trying.'),10000);
+  const done=()=>{cache=null;if(gotH&&gotL){ready=1;draw()}if(gotH===2&&gotL===2){clearTimeout(slow);try{localStorage.setItem('habits-synced',me.email)}catch{}}};
   const fail=e=>{clearTimeout(slow);if(e?.code==='permission-denied'){ready=0;bad('This Google account can’t open these habits.')}else ready?toast('Lost the connection to your data. Reload the page.'):bad('Your habits could not be loaded. Reload the page to try again.')};
-  const ok=(l,live)=>live?2:l.length?1:0;
+  let full=0;try{full=localStorage.getItem('habits-synced')===me.email}catch{}
+  /* once everything has been downloaded here, an empty list from this device is a real answer */
+  const ok=(l,live)=>live?2:l.length||full?1:0;
   cloud.watch('habits',(l,live)=>{gotH=Math.max(gotH,ok(l,live));habits=l.map(({id,data:v})=>({id,name:String(v.name||'Habit'),cat:String(v.cat||''),color:v.color,n:Math.max(1,num(v.n,1)),d:Math.max(1,num(v.d,1)),order:num(v.order,0),created:Math.min(num(v.created,today),today),pauses:(Array.isArray(v.pauses)?v.pauses:[]).filter(p=>p&&Number.isFinite(p.a)).map(p=>({a:p.a,b:num(p.b,0)})),goal:Math.max(0,num(v.goal,0)),unit:String(v.unit||'')}));done()},fail);
   cloud.watch('moods',l=>{moods={};for(const x of l)moods[x.id]=x.data.d||{};if(ready)draw()},()=>{});
+  cloud.watch('closed',l=>{closed={};for(const x of l)closed[x.id]=x.data.d||{};if(ready)draw()},()=>{});
   cloud.watch('settings',l=>{settings=l.find(x=>x.id==='main')?.data||{};if(ready)draw()},()=>{});
   cloud.watch('logs',(l,live)=>{gotL=Math.max(gotL,ok(l,live));logs={};for(const x of l)logs[x.id]=x.data.d||{};done()},fail);
 }
 window.startHabits=c=>{
   cloud=c;let opened=0;
   c.onFailedSave(()=>toast('That change was not saved. Please try again.'));
+  const net=()=>{$('#net').hidden=navigator.onLine};net();
+  addEventListener('offline',net);addEventListener('online',()=>{net();if(me)c.sent().then(()=>toast('Back online. Everything is uploaded.'),()=>{})});
   c.onUser(u=>{me=u;if(u){if(!opened){opened=1;openHabits()}}else if(opened)location.reload();else welcome()});
 };
 setTimeout(()=>{if(!cloud)bad('The page could not finish loading. Check your connection and reload.')},12000);
 }
 </script>
-<script type="module" src="cloud.js?v=2"></script>
+<script type="module" src="cloud.js?v=3"></script>
 </body>
 </html>
